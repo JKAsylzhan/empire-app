@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Empire</title>
+<!--
+  Empire · витрина Telegram-приложения (GitHub Pages).
+  Здесь нет данных, ключей и паролей: страницу и данные присылает сервер Apps Script,
+  а он проверяет подпись Telegram и права при каждом запросе.
+-->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+html,body{margin:0;background:#f5e6c8;color:#3a2a20;font:600 16px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+#boot{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;box-sizing:border-box}
+#boot button{font:inherit;padding:10px 18px;border-radius:12px;border:0;background:#8b3a2b;color:#fff;cursor:pointer}
+@media (prefers-color-scheme:dark){html,body{background:#1f1813;color:#f3e3c6}}
+</style>
+</head>
+<body>
+<div id="boot" role="status">Загружаю Empire…</div>
+<script>
+(function () {
+  'use strict';
+  var API = 'https://script.google.com/macros/s/AKfycbyM3XTV7IfIpye2KpLmdElWTrVQcjSKMnmTOHVpl-M2wZ1k3CkI4Wut5sw5mMGoQPG_/exec';
+  // Для проверки на своём компьютере: index.html?api=<адрес тестового сервера> — только на localhost
+  if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') { var qa = new URLSearchParams(location.search).get('api'); if (qa) API = qa; }
+
+  var TG = window.Telegram && window.Telegram.WebApp, init = (TG && TG.initData) || '';
+  var session = null;
+  var OUTSIDE = 'Закрытый раздел открывается в Telegram-приложении Empire (кнопка в канале «информация») или по старой ссылке сайта.';
+
+  function post(op, params) {
+    var body = { op: op }; for (var k in params || {}) body[k] = params[k];
+    return fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow' })
+      .then(function (r) { if (!r.ok) throw new Error('сервер ответил ' + r.status); return r.json(); });
+  }
+  function hello() {
+    return post('app.hello', { initData: init }).then(function (h) {
+      if (h && h.ok && h.session) { session = h.session; window.EMPIRE_TG = { me: h.me, roles: h.roles, features: h.features || [] }; }
+      return h;
+    });
+  }
+  // Запрос с сеансом; если сеанс истёк (6 ч), открываем его заново по данным Telegram и повторяем один раз
+  function call(op, params) {
+    var send = function () { var p = { session: session }; for (var k in params || {}) p[k] = params[k]; return post(op, p); };
+    return send().then(function (r) {
+      if (r && r.relogin && init) return hello().then(function () { return session ? send() : r; });
+      return r;
+    });
+  }
+  var MAP = {
+    unlock: function (a) { return call('app.unlock', { pw: a[0], bid: a[1] }); },
+    privateBundle: function () { return call('app.private'); },
+    getSkin: function (a) { return call('app.skin', { login: a[0] }).then(function (r) { return (r && r.svg) || ''; }); },
+    logout: function () { return post('app.logout', { session: session }); },
+    lead: function (a) { return call('app.lead', { fn: a[0], args: a[1] || {} }); },
+    mgr: function (a) { return call('app.mgr', { fn: a[0], args: a[1] || {} }); },
+  };
+  // Page.html вызывает run(fn, …) → сюда, вместо google.script.run
+  window.EMPIRE_RPC = function (fn, args) {
+    if (!MAP[fn]) return Promise.reject(new Error('неизвестный запрос ' + fn));
+    if (!session) {
+      if (fn === 'unlock') return Promise.resolve({ ok: false, err: OUTSIDE });
+      if (fn === 'privateBundle') return Promise.resolve({ ok: false, relogin: true });
+      if (fn === 'logout') return Promise.resolve(true);
+      return Promise.reject(new Error(OUTSIDE));
+    }
+    return MAP[fn](args || []);
+  };
+
+  function runScript(old) { var s = document.createElement('script'); s.textContent = old.textContent; old.parentNode ? old.parentNode.replaceChild(s, old) : document.head.appendChild(s); }
+  // Вставить присланную сервером страницу: стили и шапку — в head, тело — вместо заставки, скрипты — по порядку
+  function mount(html) {
+    var doc = new DOMParser().parseFromString(html, 'text/html'), headScripts = [];
+    [].slice.call(doc.head.children).forEach(function (n) {
+      if (n.tagName === 'BASE' || n.tagName === 'TITLE') return;
+      if (n.tagName === 'SCRIPT') { headScripts.push(n); return; }
+      document.head.appendChild(document.importNode(n, true));
+    });
+    headScripts.forEach(function (n) { runScript(document.importNode(n, true)); });
+    var saved = null; try { saved = localStorage.getItem('empire-theme'); } catch (e) {}
+    if (!saved && TG && TG.colorScheme) document.documentElement.setAttribute('data-theme', TG.colorScheme === 'dark' ? 'dark' : 'light');
+    document.body.innerHTML = doc.body.innerHTML;
+    [].slice.call(document.body.querySelectorAll('script')).forEach(runScript);
+  }
+
+  // Кнопка Telegram «Назад»: видна, когда открыт вход или закрытый раздел
+  function backButton() {
+    if (!TG || !TG.BackButton) return;
+    var login = document.getElementById('login'), priv = document.getElementById('priv');
+    if (!login || !priv) return;
+    var sync = function () { if (!login.hidden || !priv.hidden) TG.BackButton.show(); else TG.BackButton.hide(); };
+    TG.BackButton.onClick(function () {
+      if (!login.hidden) document.getElementById('back').click();
+      else if (!priv.hidden) document.getElementById('lockBtn').click();
+    });
+    new MutationObserver(sync).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+    sync();
+  }
+
+  function fail(e) {
+    var b = document.getElementById('boot');
+    if (!b) return;
+    b.textContent = 'Не удалось загрузить Empire: ' + ((e && e.message) || e);
+    var r = document.createElement('button'); r.type = 'button'; r.textContent = 'Повторить'; r.onclick = function () { location.reload(); };
+    b.appendChild(r);
+  }
+
+  if (TG && init) { try { TG.ready(); TG.expand(); } catch (e) {} }
+  (init ? hello() : Promise.resolve(null))
+    .then(function () { return post('app.page'); })
+    .then(function (p) { if (!p || !p.ok) throw new Error((p && p.error) || 'нет страницы'); mount(p.html); backButton(); })
+    .catch(fail);
+})();
+</script>
+</body>
+</html>
