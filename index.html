@@ -10,16 +10,25 @@
   а он проверяет подпись Telegram и права при каждом запросе.
 -->
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<!-- тема заставки до первой отрисовки — как у страницы (R.themeOf): выбор из «Ещё» ('light'/'dark'), иначе схема Telegram
+     (только внутри Telegram, то есть с initData), иначе система. Страница потом ставит то же значение — без мигания -->
+<script>try { (function () { var s = localStorage.getItem('empire-theme'), W = window.Telegram && window.Telegram.WebApp, t = W && W.initData ? W.colorScheme : '';
+  document.documentElement.setAttribute('data-theme', s === 'light' || s === 'dark' ? s : t === 'light' || t === 'dark' ? t : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); })(); } catch (e) {}</script>
 <style>
-html,body{margin:0;background:#f5e6c8;color:#3a2a20;font:600 16px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+/* заставка — цвета новой темы (как у страницы); после вставки страницы её стили идут позже и главнее */
+html{--b0:#f2f3f7;--t0:#111;--a0:#2f7cf6}
+html[data-theme="dark"]{--b0:#17212b;--t0:#f1f3f5;--a0:#5ea8f2}
+@media (prefers-color-scheme:dark){html:not([data-theme]){--b0:#17212b;--t0:#f1f3f5;--a0:#5ea8f2}}
+html,body{margin:0;background:var(--b0);color:var(--t0);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 #boot{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;box-sizing:border-box}
-#boot button{font:inherit;padding:10px 18px;border-radius:12px;border:0;background:#8b3a2b;color:#fff;cursor:pointer}
-@media (prefers-color-scheme:dark){html,body{background:#1f1813;color:#f3e3c6}}
-/* полноэкранный режим Telegram на компьютере: сверху кнопки Telegram — отступаем от них */
+#boot button{font:inherit;font-weight:600;padding:10px 18px;border-radius:12px;border:0;background:var(--a0);color:#fff;cursor:pointer}
+/* полноэкранный режим Telegram на компьютере: сверху кнопки Telegram — отступаем от них; левое меню (≥ 900 px) — ниже на столько же и короче, чтобы не уходило за край */
 html.tg-fs body{padding-top:calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px))}
-html.tg-fs .side{top:calc(16px + var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px))}
-#fsBtn{position:fixed;right:14px;bottom:14px;z-index:50;font:600 13px/1 system-ui,sans-serif;padding:8px 12px;border-radius:12px;border:0;background:rgba(139,58,43,.85);color:#fff;cursor:pointer;opacity:.75}
+html.tg-fs .side{top:calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px));height:calc(100vh - var(--tg-safe-area-inset-top,0px) - var(--tg-content-safe-area-inset-top,0px))}
+#fsBtn{position:fixed;right:14px;bottom:14px;z-index:50;font:600 13px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:8px 12px;border-radius:12px;border:0;background:var(--acc,var(--a0));color:#fff;cursor:pointer;opacity:.85}
 #fsBtn:hover{opacity:1}
+/* меню снизу (< 900 px) — кнопка над ним, а не поверх */
+@media (max-width:899px){#fsBtn{bottom:calc(84px + env(safe-area-inset-bottom))}}
 </style>
 </head>
 <body>
@@ -83,25 +92,19 @@ html.tg-fs .side{top:calc(16px + var(--tg-safe-area-inset-top,0px) + var(--tg-co
       if (n.tagName === 'SCRIPT') { headScripts.push(n); return; }
       document.head.appendChild(document.importNode(n, true));
     });
-    headScripts.forEach(function (n) { runScript(document.importNode(n, true)); });
-    var saved = null; try { saved = localStorage.getItem('empire-theme'); } catch (e) {}
-    if (!saved && TG && TG.colorScheme) document.documentElement.setAttribute('data-theme', TG.colorScheme === 'dark' ? 'dark' : 'light');
+    headScripts.forEach(function (n) { runScript(document.importNode(n, true)); });   // среди них — тема страницы (то же правило, что у заставки)
     document.body.innerHTML = doc.body.innerHTML;
     [].slice.call(document.body.querySelectorAll('script')).forEach(runScript);
   }
 
-  // Кнопка Telegram «Назад»: видна, когда открыт вход или закрытый раздел
+  // Кнопка Telegram «Назад» (только внутри Telegram): страница после каждого перехода шлёт событие 'empire:nav' { canBack } —
+  // кнопка видна, когда можно подняться на уровень вверх; нажатие — window.EMPIRE_BACK() (тот же шаг, что «‹ Назад» на странице).
+  // Подписка одна на всё время (на document — переживает замену body); ставится до вставки страницы, чтобы поймать первую отрисовку.
   function backButton() {
-    if (!TG || !TG.BackButton) return;
-    var login = document.getElementById('login'), priv = document.getElementById('priv');
-    if (!login || !priv) return;
-    var sync = function () { if (!login.hidden || !priv.hidden) TG.BackButton.show(); else TG.BackButton.hide(); };
-    TG.BackButton.onClick(function () {
-      if (!login.hidden) document.getElementById('back').click();
-      else if (!priv.hidden) document.getElementById('lockBtn').click();
-    });
-    new MutationObserver(sync).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
-    sync();
+    if (!TG || !init || !TG.BackButton || backButton.bound) return;
+    backButton.bound = true;
+    document.addEventListener('empire:nav', function (e) { if (e.detail && e.detail.canBack) TG.BackButton.show(); else TG.BackButton.hide(); });
+    TG.BackButton.onClick(function () { if (window.EMPIRE_BACK) window.EMPIRE_BACK(); });
   }
 
   function fail(e) {
@@ -128,7 +131,7 @@ html.tg-fs .side{top:calc(16px + var(--tg-safe-area-inset-top,0px) + var(--tg-co
   if (TG && init) { try { TG.ready(); TG.expand(); } catch (e) {} }
   (init ? hello() : Promise.resolve(null))
     .then(function () { return post('app.page'); })
-    .then(function (p) { if (!p || !p.ok) throw new Error((p && p.error) || 'нет страницы'); mount(p.html); backButton(); fsButton(); })
+    .then(function (p) { if (!p || !p.ok) throw new Error((p && p.error) || 'нет страницы'); backButton(); mount(p.html); fsButton(); })
     .catch(fail);
 })();
 </script>
