@@ -25,7 +25,7 @@ html,body{margin:0;background:var(--b0);color:var(--t0);font:15px/1.4 system-ui,
 /* полноэкранный режим Telegram на компьютере: сверху кнопки Telegram — отступаем от них; левое меню (≥ 900 px) — ниже на столько же и короче, чтобы не уходило за край */
 html.tg-fs body{padding-top:calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px))}
 html.tg-fs .side{top:calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px));height:calc(100vh - var(--tg-safe-area-inset-top,0px) - var(--tg-content-safe-area-inset-top,0px))}
-#fsBtn{position:fixed;right:14px;bottom:14px;z-index:50;font:600 13px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:8px 12px;border-radius:12px;border:0;background:var(--acc,var(--a0));color:#fff;cursor:pointer;opacity:.85}
+#fsBtn{position:fixed;right:14px;bottom:14px;z-index:30;font:600 13px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:8px 12px;border-radius:12px;border:0;background:var(--acc,var(--a0));color:#fff;cursor:pointer;opacity:.85}
 #fsBtn:hover{opacity:1}
 /* меню снизу (< 900 px) — кнопка над ним, а не поверх */
 @media (max-width:899px){#fsBtn{bottom:calc(84px + env(safe-area-inset-bottom))}}
