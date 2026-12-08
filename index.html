@@ -44,10 +44,45 @@ html.tg-fs .side{top:calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-s
   var session = null;
   var OUTSIDE = 'Закрытый раздел открывается в Telegram-приложении Empire (кнопка в канале «информация») или по старой ссылке сайта.';
 
-  function post(op, params) {
+  // Сколько ждать ответа (мс). Сервер обычно отвечает за 2–5 с, но Google иногда держит ответ минутами (сразу после
+  // нового развёртывания) — тогда запрос прерываем, а загрузку (app.hello, app.page) повторяем до BOOT_TRIES раз.
+  // POST_MS — загрузка, сеанс, «Закрытое», скины, выход. SLOW_MS — пароль (сервер ждёт блокировку до 10 с), вкладки
+  // руководства и «Управление». IMPORT_MS — загрузка выгрузки истории: сервер ждёт блокировку до 30 с и проверяет
+  // новых людей в Telegram по одному, это может занять минуты (предел Apps Script — 6 мин).
+  // Запросы после загрузки не повторяются сами: пароль, выход, импорт и «Управление» меняют данные.
+  var POST_MS = 15000, SLOW_MS = 60000, IMPORT_MS = 400000, BOOT_TRIES = 3, RETRY_PAUSE_MS = 1000;
+  function post(op, params, ms) {
     var body = { op: op }; for (var k in params || {}) body[k] = params[k];
-    return fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow' })
-      .then(function (r) { if (!r.ok) throw new Error('сервер ответил ' + r.status); return r.json(); });
+    ms = ms || POST_MS;
+    var ctl = typeof AbortController === 'function' ? new AbortController() : null, timer = null;
+    var opts = { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow' };
+    if (ctl) opts.signal = ctl.signal;
+    var late = new Promise(function (res, rej) {
+      timer = setTimeout(function () {
+        var e = new Error('сервер не ответил за ' + Math.round(ms / 1000) + ' с'); e.retry = true;
+        rej(e);
+        if (ctl) { try { ctl.abort(); } catch (x) {} }
+      }, ms);
+    });
+    var req = fetch(API, opts).then(function (r) {
+      if (!r.ok) { var e = new Error('сервер ответил ' + r.status); e.retry = r.status >= 500; throw e; }
+      return r.json();
+    }, function (e) { var x = new Error('нет связи с сервером' + (e && e.message ? ' (' + e.message + ')' : '')); x.retry = true; throw x; });
+    return Promise.race([req, late]).then(function (v) { clearTimeout(timer); return v; }, function (e) { clearTimeout(timer); throw e; });
+  }
+  // Шаг загрузки с повтором: при зависании, ошибке сети или 5xx — ещё раз (всего BOOT_TRIES), номер попытки — на заставке
+  function retry(step) {
+    var n = 1;
+    function go() {
+      return step().catch(function (e) {
+        if (!(e && e.retry) || n >= BOOT_TRIES) throw e;
+        n++;
+        var b = document.getElementById('boot');
+        if (b) b.textContent = 'Загружаю Empire… нет ответа, пробую ещё раз (попытка ' + n + ' из ' + BOOT_TRIES + ')';
+        return new Promise(function (res) { setTimeout(res, RETRY_PAUSE_MS); }).then(go);
+      });
+    }
+    return go();
   }
   function hello() {
     return post('app.hello', { initData: init }).then(function (h) {
@@ -56,20 +91,20 @@ html.tg-fs .side{top:calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-s
     });
   }
   // Запрос с сеансом; если сеанс истёк (6 ч), открываем его заново по данным Telegram и повторяем один раз
-  function call(op, params) {
-    var send = function () { var p = { session: session }; for (var k in params || {}) p[k] = params[k]; return post(op, p); };
+  function call(op, params, ms) {
+    var send = function () { var p = { session: session }; for (var k in params || {}) p[k] = params[k]; return post(op, p, ms); };
     return send().then(function (r) {
       if (r && r.relogin && init) return hello().then(function () { return session ? send() : r; });
       return r;
     });
   }
   var MAP = {
-    unlock: function (a) { return call('app.unlock', { pw: a[0], bid: a[1] }); },
+    unlock: function (a) { return call('app.unlock', { pw: a[0], bid: a[1] }, SLOW_MS); },
     privateBundle: function () { return call('app.private'); },
     getSkin: function (a) { return call('app.skin', { login: a[0] }).then(function (r) { return (r && r.svg) || ''; }); },
     logout: function () { return post('app.logout', { session: session }); },
-    lead: function (a) { return call('app.lead', { fn: a[0], args: a[1] || {} }); },
-    mgr: function (a) { return call('app.mgr', { fn: a[0], args: a[1] || {} }); },
+    lead: function (a) { return call('app.lead', { fn: a[0], args: a[1] || {} }, a[0] === 'import' ? IMPORT_MS : SLOW_MS); },
+    mgr: function (a) { return call('app.mgr', { fn: a[0], args: a[1] || {} }, SLOW_MS); },
   };
   // Page.html вызывает run(fn, …) → сюда, вместо google.script.run
   window.EMPIRE_RPC = function (fn, args) {
@@ -129,8 +164,8 @@ html.tg-fs .side{top:calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-s
     if (!fsButton.bound) { fsButton.bound = true; TG.onEvent('fullscreenChanged', sync); TG.onEvent('fullscreenFailed', sync); }
   }
   if (TG && init) { try { TG.ready(); TG.expand(); } catch (e) {} }
-  (init ? hello() : Promise.resolve(null))
-    .then(function () { return post('app.page'); })
+  (init ? retry(hello) : Promise.resolve(null))
+    .then(function () { return retry(function () { return post('app.page'); }); })
     .then(function (p) { if (!p || !p.ok) throw new Error((p && p.error) || 'нет страницы'); backButton(); mount(p.html); fsButton(); })
     .catch(fail);
 })();
