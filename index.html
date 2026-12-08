@@ -50,25 +50,35 @@ html.tg-fs .side{top:calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-s
   // руководства и «Управление». IMPORT_MS — загрузка выгрузки истории: сервер ждёт блокировку до 30 с и проверяет
   // новых людей в Telegram по одному, это может занять минуты (предел Apps Script — 6 мин).
   // Запросы после загрузки не повторяются сами: пароль, выход, импорт и «Управление» меняют данные.
-  var POST_MS = 15000, SLOW_MS = 60000, IMPORT_MS = 400000, BOOT_TRIES = 3, RETRY_PAUSE_MS = 1000;
+  // Эти сроки — только на ожидание начала ответа (Google зависает до него). Скачивание тела (app.page ≈ 300 КБ, на
+  // медленном телефоне — долго) ограничено отдельно и щедро: BODY_MS.
+  var POST_MS = 15000, SLOW_MS = 60000, IMPORT_MS = 400000, BODY_MS = 90000, BOOT_TRIES = 3, RETRY_PAUSE_MS = 1000;
   function post(op, params, ms) {
     var body = { op: op }; for (var k in params || {}) body[k] = params[k];
     ms = ms || POST_MS;
-    var ctl = typeof AbortController === 'function' ? new AbortController() : null, timer = null;
+    var ctl = typeof AbortController === 'function' ? new AbortController() : null;
     var opts = { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow' };
     if (ctl) opts.signal = ctl.signal;
-    var late = new Promise(function (res, rej) {
-      timer = setTimeout(function () {
-        var e = new Error('сервер не ответил за ' + Math.round(ms / 1000) + ' с'); e.retry = true;
-        rej(e);
-        if (ctl) { try { ctl.abort(); } catch (x) {} }
-      }, ms);
+    return new Promise(function (resolve, reject) {
+      var done = false, timer = null;
+      function finish(ok, v) { if (done) return; done = true; clearTimeout(timer); if (ok) resolve(v); else reject(v); }
+      // срок t: по истечении — ошибка с пометкой «можно повторить» и прерывание запроса (если браузер умеет)
+      function limit(t, what) {
+        clearTimeout(timer);
+        timer = setTimeout(function () {
+          var e = new Error(what + ' за ' + Math.round(t / 1000) + ' с'); e.retry = true;
+          finish(false, e);
+          if (ctl) { try { ctl.abort(); } catch (x) {} }
+        }, t);
+      }
+      limit(ms, 'сервер не ответил');
+      fetch(API, opts).then(function (r) {
+        if (done) return;
+        if (!r.ok) { var e = new Error('сервер ответил ' + r.status); e.retry = r.status >= 500; finish(false, e); return; }
+        limit(BODY_MS, 'ответ сервера не загрузился');
+        return r.json().then(function (v) { finish(true, v); }, function (e) { finish(false, e); });
+      }, function (e) { var x = new Error('нет связи с сервером' + (e && e.message ? ' (' + e.message + ')' : '')); x.retry = true; finish(false, x); });
     });
-    var req = fetch(API, opts).then(function (r) {
-      if (!r.ok) { var e = new Error('сервер ответил ' + r.status); e.retry = r.status >= 500; throw e; }
-      return r.json();
-    }, function (e) { var x = new Error('нет связи с сервером' + (e && e.message ? ' (' + e.message + ')' : '')); x.retry = true; throw x; });
-    return Promise.race([req, late]).then(function (v) { clearTimeout(timer); return v; }, function (e) { clearTimeout(timer); throw e; });
   }
   // Шаг загрузки с повтором: при зависании, ошибке сети или 5xx — ещё раз (всего BOOT_TRIES), номер попытки — на заставке
   function retry(step) {
